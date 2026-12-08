@@ -23,6 +23,7 @@ from pydicom.uid import (
 
 from artemis_preprocessing.dicom import copy_structures, crop_series
 from artemis_preprocessing.dicom.crop_series import crop_registered_series
+from artemis_preprocessing.registration import deformable
 
 
 def _file_dataset(path: Path, sop_class_uid: str, sop_instance_uid: str) -> FileDataset:
@@ -1246,3 +1247,96 @@ def test_copy_and_crop_failure_preserves_original_images_and_references(
 
     assert _snapshot(directory) == before
     assert set(path.name for path in directory.iterdir()) == before.keys()
+
+
+def _deformed_square(z: float) -> np.ndarray:
+    return np.array([[-2, -2, z], [2, -2, z], [2, 2, z], [-2, 2, z]], dtype=float)
+
+
+def _deformable_crop_case(tmp_path: Path, monkeypatch, propagate):
+    monkeypatch.setenv(deformable.ENABLE_ENV_VAR, "true")
+    monkeypatch.setattr(deformable, "propagate_rois", propagate)
+    return _registered_copy_case(
+        tmp_path, monkeypatch,
+        [
+            ("PTV+2cm_Ph", [_contour(3), _contour(10)]),
+            ("Bladder", [_contour(5)]),
+            ("Rectum", [_contour(6)]),
+            ("SacralPlexus", [_contour(6)]),
+        ],
+        count=16,
+    )
+
+
+def test_copy_and_crop_binds_deformed_organs_to_retained_slices(
+    tmp_path: Path, monkeypatch
+):
+    calls = []
+
+    def propagate(**kwargs):
+        calls.append(kwargs)
+        return deformable.DeformablePropagation(
+            contours={
+                "Bladder": [_deformed_square(z) for z in (0, 3, 5, 8, 12)],
+                "Rectum": [_deformed_square(6)],
+            },
+            slice_normal=np.array([0.0, 0.0, 1.0]),
+        )
+
+    rtstruct_path, _, base_path, series_uid, base_series_uid = _deformable_crop_case(
+        tmp_path, monkeypatch, propagate
+    )
+    base_hash = _sha256(base_path)
+    result = _copy_and_crop(rtstruct_path, series_uid, base_series_uid, sitk.Euler3DTransform())
+
+    assert result.status == "cropped"
+    assert len(calls) == 1
+    assert set(calls[0]["rois"]) == {"Bladder", "Rectum"}
+    assert calls[0]["series_uid"] == series_uid
+    assert calls[0]["base_series_uid"] == base_series_uid
+    assert _sha256(base_path) == base_hash
+
+    image_z = {}
+    for image_path in _series_files(rtstruct_path.parent, result.derived_series_uid):
+        image = pydicom.dcmread(image_path, stop_before_pixels=True)
+        image_z[image.SOPInstanceUID] = float(image.ImagePositionPatient[2])
+    output = pydicom.dcmread(rtstruct_path)
+    numbers = {roi.ROIName: roi.ROINumber for roi in output.StructureSetROISequence}
+    bladder = next(
+        item for item in output.ROIContourSequence
+        if item.ReferencedROINumber == numbers["Bladder"]
+    )
+    # Deformed contours outside the daily ring extent (z = 3..10) are dropped;
+    # the rest are bound to the derived image at their own slice position.
+    assert [float(contour.ContourData[2]) for contour in bladder.ContourSequence] == [3, 5, 8]
+    for contour in bladder.ContourSequence:
+        reference = contour.ContourImageSequence[0].ReferencedSOPInstanceUID
+        assert image_z[reference] == float(contour.ContourData[2])
+    generated = {
+        roi.ROIName: getattr(roi, "ROIGenerationAlgorithm", None)
+        for roi in output.StructureSetROISequence
+    }
+    assert generated == {
+        "PTV+2cm_Ph": None, "Bladder": "AUTOMATIC", "Rectum": "AUTOMATIC",
+        "SacralPlexus": None,
+    }
+
+
+def test_copy_and_crop_deformable_failure_preserves_all_files(
+    tmp_path: Path, monkeypatch
+):
+    def propagate(**kwargs):
+        raise deformable.DeformablePropagationError("elastix failed")
+
+    rtstruct_path, _, base_path, series_uid, base_series_uid = _deformable_crop_case(
+        tmp_path, monkeypatch, propagate
+    )
+    before = _snapshot(rtstruct_path.parent)
+    base_hash = _sha256(base_path)
+
+    with pytest.raises(RuntimeError, match="elastix failed"):
+        _copy_and_crop(rtstruct_path, series_uid, base_series_uid, sitk.Euler3DTransform())
+
+    assert _snapshot(rtstruct_path.parent) == before
+    assert sorted(path.name for path in rtstruct_path.parent.iterdir()) == sorted(before)
+    assert _sha256(base_path) == base_hash

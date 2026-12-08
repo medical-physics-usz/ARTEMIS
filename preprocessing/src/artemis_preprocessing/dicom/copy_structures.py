@@ -2,7 +2,6 @@ import copy
 import os
 import re
 import tempfile
-import time
 from pathlib import Path
 
 import numpy as np
@@ -11,18 +10,9 @@ from pydicom.dataset import Dataset
 from pydicom.sequence import Sequence
 from tqdm import tqdm
 
-from artemis_preprocessing.utils import float_to_ds_string
+from artemis_preprocessing.registration import deformable
+from artemis_preprocessing.utils import float_to_ds_string, require_env
 
-
-LIMBUS_STRUCTURE_MAP = {
-    "Bladder": "Bladder",
-    "Bowel": "Bowel",
-    "Sigma": "Sigma",
-    "Rectum": "Rectum",
-    "SeminalVesicle": "SeminalVesicle",
-    "PubicSymphys": "PubicSymphys",
-    "Prostate": "Prostate",
-}
 
 ROI_DISPLAY_COLOR_MAP = {
     "bladder": [255, 255, 0],
@@ -162,32 +152,6 @@ def find_rtstruct(directory, description_prefix=None, series_uid=None):
     return None, None
 
 
-def _find_limbus_rtstruct(directory, series_uid=None):
-    """Return the first RTSTRUCT whose Structure Set Label is 'Limbus RTStruct'."""
-
-    for file_name in os.listdir(directory):
-        rtstruct_path = os.path.join(directory, file_name)
-        try:
-            ds = pydicom.dcmread(rtstruct_path, stop_before_pixels=True)
-        except Exception:
-            continue
-
-        if getattr(ds, "Modality", None) != "RTSTRUCT":
-            continue
-
-        # Check Structure Set Label (3006,0002)
-        label = getattr(ds, "StructureSetLabel", "") or ""
-        if label.strip() != "Limbus RTStruct":
-            continue
-
-        if series_uid and not _rtstruct_references_series(ds, series_uid):
-            continue
-
-        return ds, file_name
-
-    return None, None
-
-
 def read_base_rtstruct(patient_id, rtplan_label, series_uid=None):
     base_dir = Path(os.environ.get("BASEPLAN_DIR")) / patient_id / rtplan_label
     rtstruct, _ = find_rtstruct(str(base_dir), series_uid=series_uid)
@@ -236,7 +200,9 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
     match = re.search(r"_(\d[a-z])$", rtplan_label.lower())
     plan_suffix = match.group(0) if match else None
 
-    # Get the inverse of the transform
+    # Keep the registration (daily -> base) for deformable refinement and use
+    # its inverse (base -> daily) to move contour points rigidly.
+    registration_transform = rigid_transform
     rigid_transform = rigid_transform.GetInverse()
 
     target_for_uid = None
@@ -301,161 +267,6 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
 
         return False
 
-    def _collect_roi_numbers_by_name(rtstruct):
-        lookup = {}
-        if hasattr(rtstruct, "StructureSetROISequence"):
-            for roi in rtstruct.StructureSetROISequence:
-                name = getattr(roi, "ROIName", "")
-                number = getattr(roi, "ROINumber", None)
-                if number is not None:
-                    lookup[name.lower()] = number
-        return lookup
-
-    def _remove_roi_by_number(rtstruct, roi_number):
-        def _filter_sequence(attr, number_field):
-            if hasattr(rtstruct, attr):
-                seq = getattr(rtstruct, attr)
-                filtered = [item for item in seq if getattr(item, number_field, None) != roi_number]
-                setattr(rtstruct, attr, pydicom.sequence.Sequence(filtered))
-
-        _filter_sequence("StructureSetROISequence", "ROINumber")
-        _filter_sequence("ROIContourSequence", "ReferencedROINumber")
-        _filter_sequence("RTROIObservationsSequence", "ReferencedROINumber")
-
-    def _next_roi_number(rtstruct):
-        max_number = 0
-        if hasattr(rtstruct, "StructureSetROISequence"):
-            for roi in rtstruct.StructureSetROISequence:
-                number = getattr(roi, "ROINumber", 0)
-                try:
-                    max_number = max(max_number, int(number))
-                except Exception:
-                    continue
-        return max_number + 1
-
-    def _next_observation_number(rtstruct):
-        """Return the next free ObservationNumber for RTROIObservationsSequence."""
-        max_number = 0
-        if hasattr(rtstruct, "RTROIObservationsSequence"):
-            for obs in rtstruct.RTROIObservationsSequence:
-                num = getattr(obs, "ObservationNumber", None)
-                if num is None:
-                    continue
-                try:
-                    max_number = max(max_number, int(num))
-                except Exception:
-                    continue
-        return max_number + 1
-
-    def _copy_limbus_structures(target_rtstruct, directory, series_uid=None):
-        # Wait up to 3 s, retrying every 3 s for the Limbus RTSTRUCT
-        max_wait_s = 3
-        retry_interval_s = 3
-        deadline = time.time() + max_wait_s
-
-        limbus_rtstruct = None
-        limbus_filename = None
-        attempt = 0
-
-        while time.time() < deadline:
-            limbus_rtstruct, limbus_filename = _find_limbus_rtstruct(
-                directory, series_uid=series_uid
-            )
-            if limbus_rtstruct is not None:
-                break
-            attempt += 1
-            print(
-                f"Limbus RTSTRUCT not found (attempt {attempt}); "
-                f"retrying in {retry_interval_s} s..."
-            )
-            time.sleep(retry_interval_s)
-
-        if limbus_rtstruct is None:
-            print(
-                f"Limbus RTSTRUCT not found after waiting {max_wait_s} s. "
-                "Proceeding without Limbus contours."
-            )
-            return
-        else:
-            print(f"Limbus RTSTRUCT found after waiting {attempt*retry_interval_s} s. ")
-
-        limbus_path = os.path.join(directory, limbus_filename)
-
-        target_lookup = _collect_roi_numbers_by_name(target_rtstruct)
-        next_number = _next_roi_number(target_rtstruct)
-
-        # Ensure ObservationNumber uniqueness across existing and imported observations
-        next_obs_number = _next_observation_number(target_rtstruct)
-
-        source_lookup = _collect_roi_numbers_by_name(limbus_rtstruct)
-        if not source_lookup:
-            return
-
-        copied_any = False  # track whether we actually imported anything
-
-        for source_name, target_name in LIMBUS_STRUCTURE_MAP.items():
-            source_number = source_lookup.get(source_name.lower())
-            if source_number is None:
-                continue
-
-            if target_name.lower() in target_lookup:
-                _remove_roi_by_number(target_rtstruct, target_lookup[target_name.lower()])
-
-            new_number = next_number
-            next_number += 1
-
-            source_roi = next(
-                (roi for roi in limbus_rtstruct.StructureSetROISequence
-                 if getattr(roi, "ROIName", "").lower() == source_name.lower()),
-                None,
-            )
-            if source_roi is None:
-                continue
-
-            new_roi = copy.deepcopy(source_roi)
-            new_roi.ROIName = target_name
-            new_roi.ROINumber = new_number
-
-            if target_for_uid:
-                new_roi.ReferencedFrameOfReferenceUID = target_for_uid
-
-            target_rtstruct.StructureSetROISequence.append(new_roi)
-
-            if hasattr(limbus_rtstruct, "ROIContourSequence"):
-                print(f"Copying ROIContourSequence for {target_name} from Limbus")
-                for contour in limbus_rtstruct.ROIContourSequence:
-                    if getattr(contour, "ReferencedROINumber", None) != source_number:
-                        continue
-                    new_contour = copy.deepcopy(contour)
-                    new_contour.ReferencedROINumber = new_number
-                    _apply_roi_display_color(new_contour, target_name)
-                    target_rtstruct.ROIContourSequence.append(new_contour)
-
-            if hasattr(limbus_rtstruct, "RTROIObservationsSequence"):
-                print(f"Copying RTROIObservationsSequence for {target_name} from Limbus")
-                for obs in limbus_rtstruct.RTROIObservationsSequence:
-                    if getattr(obs, "ReferencedROINumber", None) != source_number:
-                        continue
-                    new_obs = copy.deepcopy(obs)
-                    new_obs.ReferencedROINumber = new_number
-
-                    # Assign a new, unique ObservationNumber to avoid collisions
-                    try:
-                        new_obs.ObservationNumber = int(next_obs_number)
-                    except Exception:
-                        new_obs.ObservationNumber = next_obs_number
-                    next_obs_number += 1
-
-                    target_rtstruct.RTROIObservationsSequence.append(new_obs)
-
-        # Remove the Limbus RTSTRUCT file.
-        if os.path.exists(limbus_path):
-            try:
-                os.remove(limbus_path)
-                print(f"Deleted Limbus RTSTRUCT: {limbus_path}")
-            except Exception as exc:
-                print(f"Warning: failed to delete Limbus RTSTRUCT {limbus_path}: {exc}")
-
     candidate_numbers = {
         roi.ROINumber
         for roi in rtstruct_base.StructureSetROISequence
@@ -468,6 +279,82 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
         if getattr(roi, "ROINumber", None) in candidate_numbers
     }
     copied_ring = {}
+
+    # Organs that are propagated through a deformable registration instead of
+    # the rigid transform. The registration runs once, on first use.
+    deformable_numbers = set()
+    if deformable.deformable_propagation_enabled():
+        deformable_numbers = {
+            number for number, name in roi_lookup.items() if deformable.is_deformable_roi(name)
+        }
+        names = [roi_lookup[number].casefold() for number in deformable_numbers]
+        if len(set(names)) != len(names):
+            raise ValueError("Base RTSTRUCT has duplicate deformably propagated ROI names")
+    deformable_state = {}
+
+    def deformable_result():
+        if "result" in deformable_state:
+            return deformable_state["result"]
+        rois = {}
+        ring_positions = []
+        for roi_contour in rtstruct_base.ROIContourSequence:
+            number = getattr(roi_contour, "ReferencedROINumber", None)
+            contours = getattr(roi_contour, "ContourSequence", [])
+            if number in deformable_numbers:
+                points = [
+                    _contour_points(contour) for contour in contours
+                    if getattr(contour, "ContourData", None)
+                ]
+                # Organs entirely outside the ring are not copied; leave them
+                # out of the registration region as well.
+                if any(
+                    lowest_ring_slice - SLICE_PLANE_TOLERANCE_MM
+                    <= _contour_slice_position(item, slice_normal)
+                    <= highest_ring_slice + SLICE_PLANE_TOLERANCE_MM
+                    for item in points
+                ):
+                    rois[roi_lookup[number]] = points
+            elif number == ring_number:
+                ring_positions.extend(
+                    rigid_transform.TransformPoint(tuple(point))
+                    for contour in contours for point in _contour_points(contour)
+                )
+        result = deformable.propagate_rois(
+            current_directory=current_directory,
+            series_uid=series_uid,
+            base_directory=Path(require_env("BASEPLAN_DIR")) / patient_id / rtplan_label,
+            base_series_uid=base_series_uid,
+            registration_transform=registration_transform,
+            rois=rois,
+        )
+        # Keep deformed organs within the daily extent of the rigidly copied ring.
+        ring_projection = np.asarray(ring_positions, dtype=float) @ result.slice_normal
+        ring_range = (
+            float(ring_projection.min()) - SLICE_PLANE_TOLERANCE_MM,
+            float(ring_projection.max()) + SLICE_PLANE_TOLERANCE_MM,
+        )
+        deformable_state["result"] = (result, ring_range)
+        return deformable_state["result"]
+
+    def deformed_contours(roi_name, target_slice_range):
+        result, (ring_lower, ring_upper) = deformable_result()
+        contours = Sequence()
+        for points in result.contours[roi_name]:
+            center = points.mean(axis=0)
+            if not ring_lower <= float(result.slice_normal @ center) <= ring_upper:
+                continue
+            if target_slice_range is not None:
+                target_normal, lower, upper = target_slice_range
+                position = float(np.asarray(target_normal, dtype=float) @ center)
+                if not (lower - CROP_BOUNDARY_TOLERANCE_MM <= position
+                        <= upper + CROP_BOUNDARY_TOLERANCE_MM):
+                    continue
+            contour = Dataset()
+            contour.ContourGeometricType = "CLOSED_PLANAR"
+            contour.NumberOfContourPoints = len(points)
+            contour.ContourData = [float_to_ds_string(value) for value in points.ravel()]
+            contours.append(contour)
+        return contours
 
     def build_rtstruct(*, ring_only=False, target_slice_range=None):
         # For linear registrations, transforming the centroid gives the same
@@ -521,7 +408,12 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
                 new_item.ContourSequence = Sequence()
                 roi_name = roi_lookup[number]
                 _apply_roi_display_color(new_item, roi_name)
-                print(f"Copying ROI {number} ({roi_name})")
+                if number in deformable_numbers and not ring_only:
+                    print(f"Propagating ROI {number} ({roi_name}) deformably")
+                    new_item.ContourSequence = deformed_contours(roi_name, target_slice_range)
+                    selected = []
+                else:
+                    print(f"Copying ROI {number} ({roi_name})")
                 for contour in selected:
                     new_contour = copy.deepcopy(contour)
                     new_contour.ContourData = transform_contour_points(
@@ -542,6 +434,9 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
             new_roi = copy.deepcopy(roi)
             if target_for_uid:
                 new_roi.ReferencedFrameOfReferenceUID = target_for_uid
+            if getattr(roi, "ROINumber", None) in deformable_numbers:
+                new_roi.ROIGenerationAlgorithm = deformable.ROI_GENERATION_ALGORITHM
+                new_roi.ROIGenerationDescription = deformable.ROI_GENERATION_DESCRIPTION
             copied_rois.append(new_roi)
 
         rtstruct_new.StructureSetROISequence = copied_rois
@@ -551,7 +446,6 @@ def _prepare_structure_copy(current_directory, patient_id, rtplan_label, rigid_t
             for obs in getattr(rtstruct_base, "RTROIObservationsSequence", [])
             if getattr(obs, "ReferencedROINumber", None) in approved_numbers
         )
-        # _copy_limbus_structures(rtstruct_new, current_directory, series_uid=series_uid)
         return rtstruct_new
 
     return Path(current_directory) / rtstruct_new_filename, build_rtstruct

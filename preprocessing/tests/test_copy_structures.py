@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import numpy as np
 import pydicom
 import pytest
 from pydicom.dataset import Dataset, FileDataset, FileMetaDataset
@@ -7,6 +8,7 @@ from pydicom.sequence import Sequence
 from pydicom.uid import ExplicitVRLittleEndian, RTStructureSetStorage, generate_uid
 
 from artemis_preprocessing.dicom import copy_structures as copy_module
+from artemis_preprocessing.registration import deformable as deformable_module
 
 
 class IdentityTransform:
@@ -241,3 +243,106 @@ def test_nonplanar_copied_contour_leaves_daily_rtstruct_unchanged(
     with pytest.raises(ValueError, match="single.*slice plane"):
         copy_module.copy_structures(str(tmp_path), "patient", "plan_1a", IdentityTransform())
     assert target_path.read_bytes() == original
+
+
+def _square(z, half=2.0):
+    return np.array(
+        [[-half, -half, z], [half, -half, z], [half, half, z], [-half, half, z]], dtype=float
+    )
+
+
+def _deformable_case(monkeypatch, tmp_path, propagate):
+    monkeypatch.setenv(deformable_module.ENABLE_ENV_VAR, "true")
+    monkeypatch.setenv("BASEPLAN_DIR", str(tmp_path))
+    monkeypatch.setattr(deformable_module, "propagate_rois", propagate)
+    base = _make_rtstruct(
+        tmp_path / "base.dcm",
+        [
+            ("PTV+2cm_Ph", [_contour(0), _contour(2)]),
+            ("Bladder", [_contour(1)]),
+            ("Femur_L", [_contour(1)]),
+            ("Rectum", [_contour(9)]),
+        ],
+    )
+    target_path = tmp_path / "daily.dcm"
+    target = _make_rtstruct(target_path, [("Dummy_PH", [_contour(0)])])
+    monkeypatch.setattr(copy_module, "read_base_rtstruct", lambda *args, **kwargs: base)
+    monkeypatch.setattr(
+        copy_module, "read_new_rtstruct", lambda *args, **kwargs: (target, target_path.name)
+    )
+    return target_path
+
+
+def test_deformable_organs_replace_rigid_copies_within_ring(monkeypatch, tmp_path):
+    calls = []
+
+    def propagate(**kwargs):
+        calls.append(kwargs)
+        return deformable_module.DeformablePropagation(
+            contours={
+                "Bladder": [_square(0.0), _square(2.0), _square(5.0)],
+                "Rectum": [_square(9.0)],
+            },
+            slice_normal=np.array([0.0, 0.0, 1.0]),
+        )
+
+    target_path = _deformable_case(monkeypatch, tmp_path, propagate)
+    transform = IdentityTransform()
+    copy_module.copy_structures(
+        str(tmp_path), "patient", "plan_1a", transform,
+        series_uid="1.2.3", base_series_uid="4.5.6",
+    )
+    copied = pydicom.dcmread(target_path)
+
+    assert len(calls) == 1
+    assert calls[0]["registration_transform"] is transform
+    assert calls[0]["base_directory"] == tmp_path / "patient" / "plan_1a"
+    assert (calls[0]["series_uid"], calls[0]["base_series_uid"]) == ("1.2.3", "4.5.6")
+    # Rectum lies outside the ring in the base frame and is not propagated.
+    assert set(calls[0]["rois"]) == {"Bladder"}
+    assert [roi.ROIName for roi in copied.StructureSetROISequence] == [
+        "PTV+2cm_Ph", "Bladder", "Femur_L"
+    ]
+    bladder = _roi_contour(copied, "Bladder").ContourSequence
+    assert [[float(value) for value in contour.ContourData] for contour in bladder] == [
+        _square(0.0).ravel().tolist(), _square(2.0).ravel().tolist(),
+    ]
+    assert all(contour.ContourGeometricType == "CLOSED_PLANAR" for contour in bladder)
+    assert [contour.NumberOfContourPoints for contour in bladder] == [4, 4]
+    rois = {roi.ROIName: roi for roi in copied.StructureSetROISequence}
+    assert rois["Bladder"].ROIGenerationAlgorithm == "AUTOMATIC"
+    assert "elastix" in rois["Bladder"].ROIGenerationDescription
+    assert "ROIGenerationAlgorithm" not in rois["Femur_L"]
+    femur = _roi_contour(copied, "Femur_L").ContourSequence
+    assert [float(value) for value in femur[0].ContourData] == [
+        float(value) for value in _contour(1).ContourData
+    ]
+
+
+def test_deformable_propagation_is_off_by_default(monkeypatch, tmp_path):
+    def propagate(**kwargs):
+        raise AssertionError("deformable propagation must not run")
+
+    target_path = _deformable_case(monkeypatch, tmp_path, propagate)
+    monkeypatch.delenv(deformable_module.ENABLE_ENV_VAR)
+    copy_module.copy_structures(str(tmp_path), "patient", "plan_1a", IdentityTransform())
+
+    bladder = _roi_contour(pydicom.dcmread(target_path), "Bladder").ContourSequence
+    assert [float(value) for value in bladder[0].ContourData] == [
+        float(value) for value in _contour(1).ContourData
+    ]
+
+
+def test_deformable_failure_leaves_daily_rtstruct_unchanged(monkeypatch, tmp_path):
+    def propagate(**kwargs):
+        raise deformable_module.DeformablePropagationError("folds tissue")
+
+    target_path = _deformable_case(monkeypatch, tmp_path, propagate)
+    original = target_path.read_bytes()
+    with pytest.raises(deformable_module.DeformablePropagationError, match="folds tissue"):
+        copy_module.copy_structures(
+            str(tmp_path), "patient", "plan_1a", IdentityTransform(),
+            series_uid="1.2.3", base_series_uid="4.5.6",
+        )
+    assert target_path.read_bytes() == original
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["base.dcm", "daily.dcm"]
