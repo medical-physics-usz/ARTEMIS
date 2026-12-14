@@ -389,7 +389,6 @@ namespace USZ_ARTEMIS.Tools
             }
 
             return strBody;
-            // tested on 00950319
         }
 
 
