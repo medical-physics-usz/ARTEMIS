@@ -207,7 +207,9 @@
                         <UniformGrid Rows="1">
                             <Button x:Name="btnEclipseWaterQa"
                                     Content="sCT QA (Eclipse)"
-                                    Click="BtnEclipseWaterQa_Click"/>
+                                    Click="BtnEclipseWaterQa_Click"
+                                    ToolTip="Not available for Accela1008."
+                                    ToolTipService.ShowOnDisabled="True"/>
                             <Button x:Name="btnDoseCheckWaterQa"
                                     Content="sCT QA (DoseCHECK)"
                                     Click="BtnDoseCheckWaterQa_Click"
