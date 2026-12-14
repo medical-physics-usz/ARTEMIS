@@ -3,14 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-// using static System.Windows.Forms.VisualStyles.VisualStyleElement.ProgressBar;
-using iTextSharp.text;
-using iTextSharp.text.pdf;
 using USZ_ARTEMIS.Configuration;
+using USZ_ARTEMIS.Core.Report;
 using USZ_ARTEMIS.Tools;
-// using System.Windows.Documents;
 using VMS.TPS.Common.Model.API;
-using Font = iTextSharp.text.Font;
 
 namespace USZ_ARTEMIS.QA
 {
@@ -74,25 +70,9 @@ namespace USZ_ARTEMIS.QA
                     "Please select the original plan to launch the script");
                 return; //interrupt execution of the method
             }
-            else
-            {
-            }
 
             string FileName = USZ_ARTEMIS.Tools.ExtractData.GetPatientID(context) + "_" + orgPlan.Course.Id + "_" + orgPlan.Id + ".pdf";
             string PathNamePdf = Path.Combine(AppPaths.ReportsPdfFolder, FileName);
-
-            System.IO.FileStream fs = new FileStream(PathNamePdf, FileMode.Create);
-
-            Document document = new Document(PageSize.A4, 25, 25, 30, 30);
-
-            PdfWriter writer = PdfWriter.GetInstance(document, fs);
-
-
-            // Open the document to enable you to write to the document 
-            // TODO: warning if the PDF is oopened already
-            document.Open();
-
-            // Add a simple and wellknown phrase to the document in a flow layout manner
 
             // First page with basic information, always present
 
@@ -120,40 +100,30 @@ namespace USZ_ARTEMIS.QA
 
             DateTime today = DateTime.Now;
 
-            //add title
-            Font bold = new Font(Font.FontFamily.HELVETICA, 14, Font.BOLD);
-
-            document.Add(new iTextSharp.text.Paragraph("                          REPORT PSQA DOSE CALCULATION FOR sCT", bold));
-
-            //add info patient
-            document.Add(new iTextSharp.text.Paragraph(" "));
-            document.Add(new iTextSharp.text.Paragraph("Date : " + today.ToString()));
-            document.Add(new iTextSharp.text.Paragraph("Patient ID : " + PatientID));
-            document.Add(new iTextSharp.text.Paragraph("Patient Name : " + PatientName));
-            document.Add(new iTextSharp.text.Paragraph("Oncologist : " + Oncologist));
-            document.Add(new iTextSharp.text.Paragraph("Physicist : " + Physicist));
-
-
-            document.Add(new iTextSharp.text.Paragraph("Course : " + PlanCourse));
-            document.Add(new iTextSharp.text.Paragraph("Plan : " + Plan));
-            document.Add(new iTextSharp.text.Paragraph("Document name : " + PlanCourse.Substring(0, 2) + Plan + " (Water)"));
-            document.Add(new iTextSharp.text.Paragraph("Structure Set : " + StructureSet));
-            document.Add(new iTextSharp.text.Paragraph("Image Device : " + ImageDevice));
-            document.Add(new iTextSharp.text.Paragraph("Treatment Machine : " + TreatmentMachine));
-            document.Add(new iTextSharp.text.Paragraph("Prescribed Dose : " + PrescribedDose));
-            document.Add(new iTextSharp.text.Paragraph("Dose Per Fraction : " + DosePerFraction));
-            document.Add(new iTextSharp.text.Paragraph("Number Of Fractions : " + NumberOfFractions));
-            document.Add(new iTextSharp.text.Paragraph("Target : " + PTV));
-            document.Add(new iTextSharp.text.Paragraph("Energy : " + Energy));
-            document.Add(new iTextSharp.text.Paragraph("Total MU : " + TotalMU));
-            document.Add(new iTextSharp.text.Paragraph("Normalization Value : " + NormalizationValue));
-            document.Add(new iTextSharp.text.Paragraph(NormalizationMode));
-            document.Add(new iTextSharp.text.Paragraph(" "));
-            document.Add(new iTextSharp.text.Paragraph(" "));
+            var originalPlanLines = new List<string>
+            {
+                "Date : " + today.ToString(),
+                "Patient ID : " + PatientID,
+                "Patient Name : " + PatientName,
+                "Oncologist : " + Oncologist,
+                "Physicist : " + Physicist,
+                "Course : " + PlanCourse,
+                "Plan : " + Plan,
+                "Document name : " + PlanCourse.Substring(0, 2) + Plan + " (Water)",
+                "Structure Set : " + StructureSet,
+                "Image Device : " + ImageDevice,
+                "Treatment Machine : " + TreatmentMachine,
+                "Prescribed Dose : " + PrescribedDose,
+                "Dose Per Fraction : " + DosePerFraction,
+                "Number Of Fractions : " + NumberOfFractions,
+                "Target : " + PTV,
+                "Energy : " + Energy,
+                "Total MU : " + TotalMU,
+                "Normalization Value : " + NormalizationValue,
+                NormalizationMode,
+            };
 
             // Page for water override
-
-            document.NewPage();
 
             PlanSetup qaPlanWater = qaPlanQW;
             string PlanCourseQW = USZ_ARTEMIS.Tools.ExtractData.GetCourse(context, qaPlanWater);
@@ -174,198 +144,96 @@ namespace USZ_ARTEMIS.QA
 
             if (USZ_ARTEMIS.Tools.ExtractData.GetPTVDmean(context, qaPlanWater) < 0.1) { System.Windows.Forms.MessageBox.Show("WARNING: The QA plan had no dose calculated yet. Perform QA and calculate dose first!"); }
 
-
-            document.Add(new iTextSharp.text.Paragraph("Date : " + today.ToString()));
-            document.Add(new iTextSharp.text.Paragraph("Patient ID : " + PatientID));
-            document.Add(new iTextSharp.text.Paragraph("Patient Name : " + PatientName));
-            document.Add(new iTextSharp.text.Paragraph("Oncologist : " + Oncologist));
-            document.Add(new iTextSharp.text.Paragraph("Physicist : " + Physicist));
-
-            document.Add(new iTextSharp.text.Paragraph("Course Water Override : " + PlanCourseQW));
-            document.Add(new iTextSharp.text.Paragraph("Plan Water Override : " + PlanQW));
-            document.Add(new iTextSharp.text.Paragraph("Structure Set Water Override : " + StructureSetQW));
-            document.Add(new iTextSharp.text.Paragraph("Image Device Water Override : " + ImageDeviceQW));
-            document.Add(new iTextSharp.text.Paragraph("Treatment Machine Water Override : " + TreatmentMachineQW));
-            document.Add(new iTextSharp.text.Paragraph("Prescribed Dose Water Override : " + PrescribedDoseQW));
-            document.Add(new iTextSharp.text.Paragraph("Dose Per Fraction Water Override : " + DosePerFractionQW));
-            document.Add(new iTextSharp.text.Paragraph("Number Of Fractions Water Override : " + NumberOfFractionsQW));
-            document.Add(new iTextSharp.text.Paragraph("Target Water Override : " + PTVQW));
-            document.Add(new iTextSharp.text.Paragraph("Energy Water Override : " + EnergyQW));
-            document.Add(new iTextSharp.text.Paragraph("Total MU Water Override : " + TotalMUQW));
-
-            // threshold values for red/green
-            double MUDiffTreshold = 0.5;
-            double UpperThresholdW = 4.0;
-            double LowerThresholdW = -1.0;
-
-
-            if (QWMUDifference > MUDiffTreshold || QWMUDifference.ToString().Contains("NaN"))
+            var waterPlanLines = new List<string>
             {
-                //BaseColor red = new BaseColor(Color.Red);
-                Font red = new Font(Font.FontFamily.UNDEFINED, 12, Font.BOLD, BaseColor.RED); //RED id != 0
-                Chunk RedMU = new Chunk(QWMUDifferencestring, red);
-                Chunk text = new Chunk("Difference of MU with respect to original plan : ");
+                "Date : " + today.ToString(),
+                "Patient ID : " + PatientID,
+                "Patient Name : " + PatientName,
+                "Oncologist : " + Oncologist,
+                "Physicist : " + Physicist,
+                "Course Water Override : " + PlanCourseQW,
+                "Plan Water Override : " + PlanQW,
+                "Structure Set Water Override : " + StructureSetQW,
+                "Image Device Water Override : " + ImageDeviceQW,
+                "Treatment Machine Water Override : " + TreatmentMachineQW,
+                "Prescribed Dose Water Override : " + PrescribedDoseQW,
+                "Dose Per Fraction Water Override : " + DosePerFractionQW,
+                "Number Of Fractions Water Override : " + NumberOfFractionsQW,
+                "Target Water Override : " + PTVQW,
+                "Energy Water Override : " + EnergyQW,
+                "Total MU Water Override : " + TotalMUQW,
+            };
 
-
-                Paragraph CheckRedMU = new Paragraph();
-                CheckRedMU.Add(text);
-                CheckRedMU.Add(RedMU);
-                document.Add(CheckRedMU);
-            }
-
-            else if (QWMUDifference < MUDiffTreshold)
+            var waterPlanClosingLines = new List<string>
             {
-                document.Add(new iTextSharp.text.Paragraph("Difference of MU with respect to original plan : " + QWMUDifferencestring));
-            }
+                "Normalization Value Water Override : " + NormalizationValueQW,
+                NormalizationModeQW,
+            };
 
-            document.Add(new iTextSharp.text.Paragraph("Normalization Value Water Override : " + NormalizationValueQW));
-            document.Add(new iTextSharp.text.Paragraph(NormalizationModeQW));
-            document.Add(new iTextSharp.text.Paragraph(" "));
+            var rows = new List<SyntheticCtRow>();
 
-
-
-            PdfPTable table = new PdfPTable(6);
-            PdfPCell cell = new PdfPCell(new Phrase("Water Body Mask Override"));
-
-            table.HorizontalAlignment = 0;
-            table.TotalWidth = 540f;
-            table.LockedWidth = true;
-            float[] widths = new float[] { 100f, 100f, 140f, 70f, 70f, 60f };
-            table.SetWidths(widths);
-
-            cell.Colspan = 6;
-            cell.HorizontalAlignment = 1; //0=Left, 1=Centre, 2=Right
-
-            table.AddCell(cell);
-
-            table.AddCell("Structure");
-            table.AddCell("Priority");
-            table.AddCell("Objective");
-            table.AddCell("ActualValue");
-            table.AddCell("ActualValue QW");
-            table.AddCell("Difference [%]");
-
-
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("Dmean [%]");
             double DMean = USZ_ARTEMIS.Tools.ExtractData.GetPTVDmean(context, orgPlan);
-            table.AddCell(DMean.ToString("0.00"));
             double DMeanQW = USZ_ARTEMIS.Tools.ExtractData.GetPTVDmean(context, qaPlanWater);
-            table.AddCell(DMeanQW.ToString("0.00"));
             double DiffDmeanQW = DMeanQW - DMean;
-            if (DiffDmeanQW >= LowerThresholdW && DiffDmeanQW <= UpperThresholdW)
-            {
+            rows.Add(DoseRow(PTV, "Dmean [%]", DMean, DMeanQW, SyntheticCtReport.DmeanHighlight(DiffDmeanQW)));
 
-                PdfPCell cellDiff = new PdfPCell(new Phrase(DiffDmeanQW.ToString("0.00")));
-                cellDiff.BackgroundColor = (new BaseColor(0, 128, 0)); //Green
-                table.AddCell(cellDiff);
-
-            }
-            else
-            {
-                PdfPCell cellDiff = new PdfPCell(new Phrase(DiffDmeanQW.ToString("0.00")));
-                cellDiff.BackgroundColor = (new BaseColor(255, 0, 0)); //Red
-                table.AddCell(cellDiff);
-
-            }
-
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("Dmax [%]");
             double DMax = USZ_ARTEMIS.Tools.ExtractData.GetPTVDmax(context, orgPlan);
-            table.AddCell(DMax.ToString("0.00"));
             double DMaxQW = USZ_ARTEMIS.Tools.ExtractData.GetPTVDmax(context, qaPlanWater);
-            table.AddCell(DMaxQW.ToString("0.00"));
-            double DiffDmaxQW = DMaxQW - DMax;
-            PdfPCell cellDiffMax = new PdfPCell(new Phrase(DiffDmaxQW.ToString("0.00")));
-            table.AddCell(cellDiffMax);
+            rows.Add(DoseRow(PTV, "Dmax [%]", DMax, DMaxQW, SyntheticCtHighlight.None));
 
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("D0.03cc [%]");
             double D03cc = USZ_ARTEMIS.Tools.ExtractData.GetPTVD03(context, orgPlan);
-            table.AddCell(D03cc.ToString("0.00"));
             double D03ccQW = USZ_ARTEMIS.Tools.ExtractData.GetPTVD03(context, qaPlanWater);
-            table.AddCell(D03ccQW.ToString("0.00"));
-            double DiffD03ccQW = D03ccQW - D03cc;
-            PdfPCell cellDiff03 = new PdfPCell(new Phrase(DiffD03ccQW.ToString("0.00")));
-            table.AddCell(cellDiff03);
+            rows.Add(DoseRow(PTV, "D0.03cc [%]", D03cc, D03ccQW, SyntheticCtHighlight.None));
 
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("D2% [%]");
             double D2 = USZ_ARTEMIS.Tools.ExtractData.GetPTVD2(context, orgPlan);
-            table.AddCell(D2.ToString("0.00"));
             double D2QW = USZ_ARTEMIS.Tools.ExtractData.GetPTVD2(context, qaPlanWater);
-            table.AddCell(D2QW.ToString("0.00"));
-            double DiffD2QW = D2QW - D2;
-            PdfPCell cellDiff2 = new PdfPCell(new Phrase(DiffD2QW.ToString("0.00")));
-            table.AddCell(cellDiff2);
+            rows.Add(DoseRow(PTV, "D2% [%]", D2, D2QW, SyntheticCtHighlight.None));
 
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("D95% [%]");
             double D95 = USZ_ARTEMIS.Tools.ExtractData.GetPTVD95(context, orgPlan);
-            table.AddCell(D95.ToString("0.00"));
             double D95QW = USZ_ARTEMIS.Tools.ExtractData.GetPTVD95(context, qaPlanWater);
-            table.AddCell(D95QW.ToString("0.00"));
-            double DiffD95QW = D95QW - D95;
-            PdfPCell cellDiff95 = new PdfPCell(new Phrase(DiffD95QW.ToString("0.00")));
-            table.AddCell(cellDiff95);
+            rows.Add(DoseRow(PTV, "D95% [%]", D95, D95QW, SyntheticCtHighlight.None));
 
-            table.AddCell(PTV);
-            table.AddCell("");
-            table.AddCell("D98% [%]");
             double D98 = USZ_ARTEMIS.Tools.ExtractData.GetPTVD98(context, orgPlan);
-            table.AddCell(D98.ToString("0.00"));
             double D98QW = USZ_ARTEMIS.Tools.ExtractData.GetPTVD98(context, qaPlanWater);
-            table.AddCell(D98QW.ToString("0.00"));
-            double DiffD98QW = D98QW - D98;
-            PdfPCell cellDiff98 = new PdfPCell(new Phrase(DiffD98QW.ToString("0.00")));
-            table.AddCell(cellDiff98);
+            rows.Add(DoseRow(PTV, "D98% [%]", D98, D98QW, SyntheticCtHighlight.None));
 
             if (orgPlan.GetClinicalGoals() != null && qaPlanWater.GetClinicalGoals() != null)
             {
                 List<EvalClinicalGoals> EvalCG_QW = USZ_ARTEMIS.Tools.EvalClinicalGoals.GetClinicalGoals(context, orgPlan, qaPlanWater);
 
-
-                for (int i = 0; i < EvalCG_QW.Count; i++)
+                foreach (EvalClinicalGoals goal in EvalCG_QW)
                 {
-                    string structureId = EvalCG_QW[i].structureId;
-                    table.AddCell(structureId);
-                    string priority = EvalCG_QW[i].priority;
-                    table.AddCell(priority);
-                    string objective = EvalCG_QW[i].objective;
-                    table.AddCell(objective);
-                    string actualValue = EvalCG_QW[i].actualValue.ToString("0.00");
-                    table.AddCell(actualValue);
-                    string actualValueqa = EvalCG_QW[i].actualValueqa.ToString("0.00");
-                    table.AddCell(actualValueqa);
-
-                    double percDiff = EvalCG_QW[i].percDiff;
-
-                    string percDiffstring = percDiff.ToString("0.00");
-                    PdfPCell cellDiff = new PdfPCell(new Phrase(percDiffstring));
-
-                    table.AddCell(cellDiff);
-
+                    rows.Add(new SyntheticCtRow(
+                        goal.structureId,
+                        goal.priority,
+                        goal.objective,
+                        goal.actualValue.ToString("0.00"),
+                        goal.actualValueqa.ToString("0.00"),
+                        goal.percDiff.ToString("0.00")));
                 }
             }
 
-            document.Add(table);
+            var report = new SyntheticCtReport(
+                originalPlanLines,
+                waterPlanLines,
+                QWMUDifferencestring,
+                SyntheticCtReport.IsMuDifferenceFlagged(QWMUDifference),
+                waterPlanClosingLines,
+                rows);
 
-
-            // Close the document  
-            document.Close();
-            // Close the writer instance  
-            writer.Close();
-            // Always close open filehandles explicity  
-            fs.Close();
+            // Throws if the file cannot be written, for example while the previous report is open in a viewer.
+            File.WriteAllBytes(PathNamePdf, SyntheticCtReportPdf.Create(report, today));
 
             // Open the file for the user
             System.Diagnostics.Process.Start(PathNamePdf);
 
+        }
+
+        /// <summary>A PTV dose row: original value, water override value and their difference (water minus original).</summary>
+        private static SyntheticCtRow DoseRow(string ptv, string objective, double original, double water, SyntheticCtHighlight highlight)
+        {
+            return new SyntheticCtRow(ptv, "", objective, original.ToString("0.00"), water.ToString("0.00"),
+                (water - original).ToString("0.00"), highlight);
         }
 
     }
