@@ -690,18 +690,23 @@ def main():
         automation_state["pending_send_uids"] = set()
         automation_state["known_imaging_uids"] = set()
         automation_state["sent_series_uids"] = set()
-        automation_state["base_plan_in_progress"] = True
-        update_automation_controls()
         automation_log("Starting full automation workflow.")
         if automation_state["accela_adaptation"]:
+            # The base plan is only the registration target, so it is not needed here.
+            update_automation_controls()
             automation_log(
-                "Accela adaptation enabled. Skipping registration; "
+                "Accela adaptation enabled. Skipping base plan and registration; "
                 "sending imaging with its structure sets."
             )
+            automation_loop()
+            return
+
+        automation_state["base_plan_in_progress"] = True
+        update_automation_controls()
 
         def base_plan_finished(success: bool) -> None:
             automation_state["base_plan_in_progress"] = False
-            if not success and not automation_state["accela_adaptation"] and automation_state["active"]:
+            if not success and automation_state["active"]:
                 automation_log("Base plan unavailable. Stopping full automation.")
                 stop_full_automation()
                 return
