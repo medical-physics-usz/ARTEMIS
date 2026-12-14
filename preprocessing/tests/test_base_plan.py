@@ -1,3 +1,6 @@
+import ctypes
+import os
+import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -211,6 +214,106 @@ def test_active_cache_writer_blocks_a_concurrent_fetch(cache, monkeypatch):
     fake_export(monkeypatch, export)
     fetch_plan()
     assert cache.is_dir()
+
+
+def windows_dacl(path):
+    """Return whether the DACL blocks inheritance and its raw ACEs, independent of locale."""
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.GetSecurityDescriptorControl.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD),
+    ]
+    advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+
+    dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+    se_file_object, dacl_security_information = 1, 4
+    error = advapi32.GetNamedSecurityInfoW(
+        str(path), se_file_object, dacl_security_information, None, None,
+        ctypes.byref(dacl), None, ctypes.byref(descriptor),
+    )
+    assert error == 0, ctypes.WinError(error)
+    try:
+        control, revision = wintypes.WORD(), wintypes.DWORD()
+        assert advapi32.GetSecurityDescriptorControl(descriptor, ctypes.byref(control), ctypes.byref(revision))
+        protected = bool(control.value & 0x1000)  # SE_DACL_PROTECTED
+        ace_count = ctypes.cast(dacl, ctypes.POINTER(wintypes.WORD))[2]  # ACL.AceCount
+        aces = []
+        for index in range(ace_count):
+            ace = ctypes.c_void_p()
+            assert advapi32.GetAce(dacl, index, ctypes.byref(ace))
+            size = ctypes.cast(ace, ctypes.POINTER(wintypes.WORD))[1]  # ACE_HEADER.AceSize
+            aces.append(ctypes.string_at(ace, size))
+        return protected, aces
+    finally:
+        kernel32.LocalFree(descriptor)
+
+
+def assert_inherits_like(path, reference):
+    protected, aces = windows_dacl(path)
+    assert not protected, f"{path.name} blocks permission inheritance"
+    assert all(ace[1] & 0x10 for ace in aces), f"{path.name} has explicit permissions"  # INHERITED_ACE
+    assert aces == windows_dacl(reference)[1]
+
+
+@pytest.fixture
+def shared_cache(cache):
+    """Grant BUILTIN\\Users inheritable read access, as a shared BASEPLAN_DIR would.
+
+    pytest's own temporary folders are owner-only, which would hide an owner-only cache.
+    """
+    if os.name != "nt":
+        pytest.skip("Windows access control lists")
+    subprocess.run(
+        ["icacls", str(cache.parent.parent), "/grant", "*S-1-5-32-545:(OI)(CI)(RX)"],
+        check=True, capture_output=True,
+    )
+    return cache
+
+
+def test_published_cache_inherits_shared_permissions(shared_cache, monkeypatch):
+    cache = shared_cache
+    def export(patient_id, plan_label, destination, **kwargs):
+        write_plan(destination)
+        return {SERIES_UID: 2}
+
+    fake_export(monkeypatch, export)
+    fetch_plan()
+
+    reference_dir = cache.parent / "reference"
+    reference_dir.mkdir()
+    reference_file = reference_dir / "reference.dcm"
+    reference_file.write_bytes(b"")
+    assert_inherits_like(cache, reference_dir)
+    for path in cache.iterdir():
+        assert_inherits_like(path, reference_file)
+    assert (cache / ".artemis-base-plan.json").is_file()
+
+
+def test_quarantined_and_replacement_caches_inherit_shared_permissions(shared_cache, monkeypatch):
+    cache = shared_cache
+    write_plan(cache, images=IMAGE_UIDS[:1])
+
+    def export(patient_id, plan_label, destination, **kwargs):
+        write_plan(destination)
+        return {SERIES_UID: 2}
+
+    fake_export(monkeypatch, export)
+    fetch_plan()
+
+    reference_dir = cache.parent / "reference"
+    reference_dir.mkdir()
+    quarantined, = cache.parent.glob(f".base-plan-incomplete-*/{PLAN_LABEL}")
+    for path in (cache, quarantined.parent, quarantined):
+        assert_inherits_like(path, reference_dir)
+    assert not list(cache.parent.glob(".base-plan-download-*"))
 
 
 @pytest.mark.parametrize(
