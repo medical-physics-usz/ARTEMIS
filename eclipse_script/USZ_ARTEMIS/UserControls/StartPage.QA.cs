@@ -314,6 +314,7 @@ namespace USZ_ARTEMIS
             btnSendSciMoCa.Visibility = isSciMoCaMachine ? Visibility.Visible : Visibility.Collapsed;
             btnSendDoseCheck.Visibility = isAccela ? Visibility.Visible : Visibility.Collapsed;
             btnDoseCheckWaterQa.IsEnabled = isAccela;
+            btnEclipseWaterQa.IsEnabled = !isAccela;
         }
 
         private void BtnEclipseWaterQa_Click(object sender, RoutedEventArgs e)

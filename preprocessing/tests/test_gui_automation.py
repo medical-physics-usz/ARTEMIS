@@ -271,14 +271,11 @@ def test_stop_during_imaging_does_not_start_registration(workflow):
     assert all(delay != 5000 for delay, _ in workflow.timers.values())
 
 
-@pytest.mark.parametrize("accela", [False, True])
-def test_base_plan_failure_stops_only_registration_dependent_automation(workflow, monkeypatch, accela):
+def test_base_plan_failure_stops_registration_automation(workflow, monkeypatch):
     def fail_fetch(*args):
         raise ConnectionError("Simulated base-plan transfer failure")
 
     monkeypatch.setattr(app, "get_base_plan", fail_fetch)
-    if accela:
-        workflow.settings[2].invoke()
 
     workflow.button.invoke()
     workflow.workers.pop(0)()
@@ -288,12 +285,22 @@ def test_base_plan_failure_stops_only_registration_dependent_automation(workflow
         if isinstance(widget, tk.Button) and widget.cget("text") == "Register"
     )
     assert register.cget("state") == tk.DISABLED
-    if accela:
-        assert workflow.status.cget("text") == "Running"
-        assert len(workflow.workers) == 1  # imaging refresh
-    else:
-        assert workflow.status.cget("text") == "Stopped"
-        assert workflow.workers == []
+    assert workflow.status.cget("text") == "Stopped"
+    assert workflow.workers == []
+
+
+def test_accela_automation_skips_base_plan_download(workflow, monkeypatch):
+    monkeypatch.setattr(
+        app, "get_base_plan", lambda *_: pytest.fail("Accela automation downloaded the base plan")
+    )
+    workflow.settings[2].invoke()
+
+    workflow.button.invoke()
+
+    assert workflow.status.cget("text") == "Running"
+    assert len(workflow.workers) == 1  # imaging refresh, not a base-plan fetch
+    workflow.workers.pop(0)()
+    assert workflow.base_plan_requests == []
 
 
 def test_registration_rejection_stops_automation(workflow, monkeypatch):
@@ -442,12 +449,11 @@ def test_accela_sends_new_imaging_with_structure_sets_but_no_registration(
         setting.invoke()
 
     workflow.button.invoke()
-    workflow.workers.pop(0)()  # base plan
     workflow.workers.pop(0)()  # imaging
     workflow.workers.pop(0)()  # transfer
     workflow.run_timer(100)
     assert events == ["preprocessed", [workflow.daily_file, "example-structures.dcm"]]
-    assert workflow.base_plan_requests == [("DEMO", "Example", "1.2.1")]
+    assert workflow.base_plan_requests == []
     assert set(workflow.sent_tree.get_children()) == {"1.2.4", "1.2.5"}
     assert workflow.sent_tree.set("1.2.4", "files") == "2"
 

@@ -105,6 +105,15 @@
                 </StackPanel>
             </GroupBox>
 
+            <!-- Workflow timestamps -->
+            <GroupBox Header="Workflow times">
+                <Button x:Name="btnRecordTimes"
+                        Content="Record times"
+                        Click="BtnRecordTimes_Click"
+                        ToolTip="Show planning and treatment timestamps of the plans in the open course."
+                        Margin="0"/>
+            </GroupBox>
+
         </StackPanel>
 
         <!-- SPLITTER BETWEEN LEFT & MIDDLE -->
@@ -207,7 +216,9 @@
                         <UniformGrid Rows="1">
                             <Button x:Name="btnEclipseWaterQa"
                                     Content="sCT QA (Eclipse)"
-                                    Click="BtnEclipseWaterQa_Click"/>
+                                    Click="BtnEclipseWaterQa_Click"
+                                    ToolTip="Not available for Accela1008."
+                                    ToolTipService.ShowOnDisabled="True"/>
                             <Button x:Name="btnDoseCheckWaterQa"
                                     Content="sCT QA (DoseCHECK)"
                                     Click="BtnDoseCheckWaterQa_Click"

@@ -1,9 +1,10 @@
 import json
 import os
+import shutil
 import socket
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
 
 from pydicom import dcmread
 from pydicom.errors import InvalidDicomError
@@ -33,6 +34,22 @@ def _lock_cache(patient_directory: Path):
         except OSError as exc:
             raise RuntimeError(f"Could not lock the base-plan cache: {exc}") from exc
         yield
+
+
+def _create_unique_directory(parent: Path, prefix: str) -> Path:
+    """Create an empty, uniquely named folder that inherits the parent's permissions.
+
+    Do not use tempfile here: it creates folders with mode 0o700, which Python 3.13+
+    on Windows turns into an owner-only access list that blocks inheritance. Folders
+    renamed into the shared cache keep that list, so other users would be denied.
+    """
+    while True:
+        path = parent / f"{prefix}{uuid.uuid4().hex}"
+        try:
+            path.mkdir()
+        except FileExistsError:
+            continue
+        return path
 
 
 def _validate_base_plan(
@@ -170,8 +187,9 @@ def get_base_plan(patient_id, rtplan_label, rtplan_uid):
             calling_ae_title=socket.gethostname(),
             scp_port=int(require_env("SCP_PORT")),
         )
-        with TemporaryDirectory(prefix=".base-plan-download-", dir=patient_directory) as workspace:
-            staged = Path(workspace) / "download"
+        workspace = _create_unique_directory(patient_directory, ".base-plan-download-")
+        try:
+            staged = workspace / "download"
             transfer_counts = dbh.export_dicom(
                 patient_id, rtplan_label, staged, to_export=("rtplan", "ct", "rtstruct"),
                 rtplan_uid=rtplan_uid,
@@ -183,7 +201,7 @@ def get_base_plan(patient_id, rtplan_label, rtplan_uid):
 
             previous = None
             if moving_dir.exists():
-                quarantine = Path(mkdtemp(prefix=".base-plan-incomplete-", dir=patient_directory))
+                quarantine = _create_unique_directory(patient_directory, ".base-plan-incomplete-")
                 previous = moving_dir.rename(quarantine / moving_dir.name)
             try:
                 staged.rename(moving_dir)
@@ -191,3 +209,10 @@ def get_base_plan(patient_id, rtplan_label, rtplan_uid):
                 if previous is not None:
                     previous.rename(moving_dir)
                 raise
+        finally:
+            # A leftover staging folder is never used as the cache, so report a cleanup
+            # failure without letting it replace the result or the original error.
+            try:
+                shutil.rmtree(workspace)
+            except OSError as exc:
+                print(f"{get_datetime()} Could not remove the base-plan staging folder: {exc}")
