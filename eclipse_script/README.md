@@ -109,6 +109,42 @@ Windows denying process startup. On a test deployment, omit a required `.env`
 setting and verify that Eclipse reports the startup failure.
 The launch helper is tested offline through linked source.
 
+## Record times
+
+**Record times** (left panel, **Workflow times**) opens a read-only table for
+the plans of the open course. It saves nothing. Each delivered fraction is one
+row, and a plan without recorded treatment has one row.
+
+| Column | Source |
+| --- | --- |
+| Planning image, Planning image created | ESAPI `PlanSetup.StructureSet.Image`: `Id`, `CreationDateTime` |
+| Structure set modified | ESAPI: latest `HistoryDateTime` of the structure set and its structures |
+| Plan created | ESAPI `PlanSetup.CreationDateTime` |
+| Plan approved, Treatment approved | ESAPI `PlanSetup.ApprovalHistory`: latest `PlanningApproved` and `TreatmentApproved` entries |
+| Fraction, Treatment start, Treatment end | ARIA `TreatmentRecord` and `RadiationHstry`, matched by plan UID |
+| CBCT | ESAPI CBCT images (ID starts with `kVCBCT`, or the image type says cone beam): `CreationDateTime` |
+
+Treatment start and end are the earliest start and latest end of the fraction's
+treatment deliveries, so an interrupted fraction stays one row. Setup,
+verification and open-field portal image records are not counted. A CBCT
+belongs to the fraction of the patient's next treatment delivery, in any plan,
+as in the CBCT recalculation tools. A CBCT with no recorded treatment after it
+is listed above the table. **Copy table** copies tab-separated text for a
+spreadsheet. Times are shown as ARIA stores them.
+
+Set `AriaDatabaseSettingsPath` in `USZ_ARTEMIS.esapi.json` to the site's shared
+ARIA settings XML, the same file the plan recalculation script uses (`dbserver`,
+`dbname`, `approle`, `approlepwd`). ARTEMIS connects with Windows
+authentication and read-only intent, then activates the application role. If
+the settings or the database are unavailable, the ESAPI columns are still shown
+and the treatment columns show `n/a` with the reason.
+
+Validate on the Eclipse 19.0 workstation with commissioned test patients:
+compare each column with Eclipse and ARIA (Treatment History, image and plan
+properties), including an interrupted fraction, an intrafraction CBCT, a plan
+that was unapproved and approved again, and a missing settings file. Confirm
+that editing a contour moves **Structure set modified**.
+
 ## Plan copying
 
 Plan copying checks whether the destination structure set can use physical

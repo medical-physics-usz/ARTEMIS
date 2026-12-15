@@ -105,6 +105,15 @@
                 </StackPanel>
             </GroupBox>
 
+            <!-- Workflow timestamps -->
+            <GroupBox Header="Workflow times">
+                <Button x:Name="btnRecordTimes"
+                        Content="Record times"
+                        Click="BtnRecordTimes_Click"
+                        ToolTip="Show planning and treatment timestamps of the plans in the open course."
+                        Margin="0"/>
+            </GroupBox>
+
         </StackPanel>
 
         <!-- SPLITTER BETWEEN LEFT & MIDDLE -->

@@ -12,5 +12,6 @@
   "DoseCheckPsqaWorkingDirectory": "\\\\YOUR-SERVER\\YOUR-SHARE\\DoseCHECK",
   "PreprocessingExecutablePath": "\\\\YOUR-SERVER\\YOUR-SHARE\\ARTEMIS\\preprocessing\\artemis_preprocessing.exe",
   "PreprocessingWorkingDirectory": "\\\\YOUR-SERVER\\YOUR-SHARE\\ARTEMIS\\preprocessing",
-  "RegistrationCheckExecutablePath": "\\\\YOUR-SERVER\\YOUR-SHARE\\ARTEMIS\\Utilities\\RegistrationCheck\\RegistrationCheck.exe"
+  "RegistrationCheckExecutablePath": "\\\\YOUR-SERVER\\YOUR-SHARE\\ARTEMIS\\Utilities\\RegistrationCheck\\RegistrationCheck.exe",
+  "AriaDatabaseSettingsPath": "\\\\YOUR-SERVER\\YOUR-SHARE\\aria_sql\\settings.xml"
 }

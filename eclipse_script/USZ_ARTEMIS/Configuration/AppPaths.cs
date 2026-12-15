@@ -100,6 +100,12 @@ namespace USZ_ARTEMIS.Configuration
             get { return GetValue("PreprocessingWorkingDirectory", ""); }
         }
 
+        /// <summary>The site's shared ARIA database settings XML (dbserver, dbname, approle, approlepwd).</summary>
+        public static string AriaDatabaseSettingsPath
+        {
+            get { return GetValue("AriaDatabaseSettingsPath", ""); }
+        }
+
         private static string GetValue(string key, string defaultValue)
         {
             string value;

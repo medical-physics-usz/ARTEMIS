@@ -108,6 +108,7 @@
     <Compile Include="Core\Rules\StructureMetadataPreflight.cs" />
     <Compile Include="Core\StructureCreation\CouchMarginRetrySchedule.cs" />
     <Compile Include="Core\StructureCreation\CouchReplacementTransaction.cs" />
+    <Compile Include="Core\Timing\RecordTimes.cs" />
     <Compile Include="Tools\EvaluateClinicalGoals.cs" />
     <Compile Include="QA\MetricsCalc.cs" />
     <Compile Include="QA\Scimoca.cs" />
@@ -116,6 +117,7 @@
     <Compile Include="StructureCreation\StructureHelpers.cs" />
     <Compile Include="StructureCreation\StructureSettings.cs" />
     <Compile Include="Tools\Actions.cs" />
+    <Compile Include="Tools\AriaTreatmentRecords.cs" />
     <Compile Include="Tools\PlanCopyMaterialTable.cs" />
     <Compile Include="Tools\PlanCopyStructureReminders.cs" />
     <Compile Include="Tools\DoseCheckLauncher.cs" />
@@ -135,6 +137,7 @@
     <Compile Include="UserControls\StartPage.PlanCopy.cs" />
     <Compile Include="UserControls\StartPage.Preprocessing.cs" />
     <Compile Include="UserControls\StartPage.QA.cs" />
+    <Compile Include="UserControls\StartPage.RecordTimes.cs" />
     <Compile Include="UserControls\StartPage.Rules.cs" />
     <Compile Include="UserControls\StartPage.Structures.cs" />
     <Compile Include="UserControls\StartPage.xaml.cs">
