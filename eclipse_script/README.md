@@ -143,9 +143,10 @@ and correct, missing, or incorrect named material overrides.
 
 ## Accela QA and plan adaptation
 
-Choose `Accela1008` under **Treatment Machine** to enable both **Send to SciMoCa**
-and **Send to DoseCHECK**. For water recalculation, choose **sCT QA (Eclipse)**
-or **sCT QA (DoseCHECK)**. Calculate and save the adapted plan in Eclipse and
+Choose `Accela1008` under **Treatment Machine** to show **Send to DoseCHECK**
+in place of **Send to SciMoCa**. For water recalculation, choose
+**sCT QA (DoseCHECK)**; **sCT QA (Eclipse)** is disabled for Accela1008 and
+enabled only for Edge2018 and TrueBeam3232. Calculate and save the adapted plan in Eclipse and
 reopen ARTEMIS with that plan active before exporting. ARTEMIS checks the
 treatment beams against the selected machine and QA workflow. The DoseCHECK
 exporter also requires the saved Eclipse plan ID to match the RT Plan Label in
@@ -172,8 +173,9 @@ SciMoCa, standard DoseCHECK, and DoseCHECK water PSQA use the same
 update or roll back the three exporters together, including the paths used by
 standalone Eclipse scripts. Validate permissions and lock handoff in separate
 Citrix sessions on one host and across hosts before clinical deployment. Use
-commissioned test cases to verify all four Accela QA actions, including both
-DoseCHECK results, and exercise the existing Edge and TrueBeam QA actions.
+commissioned test cases to verify the Accela QA actions, including both
+DoseCHECK results and the disabled **sCT QA (Eclipse)** button, and exercise the
+existing Edge and TrueBeam QA actions.
 
 ## MLC opening metrics in plan comparison
 
