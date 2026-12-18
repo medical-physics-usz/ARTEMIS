@@ -3,6 +3,7 @@ matplotlib
 pydicom
 pynetdicom
 SimpleITK
+itk-elastix
 tqdm
 numpy
 python-dotenv

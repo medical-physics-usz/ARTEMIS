@@ -44,6 +44,26 @@ looks finished. On SMB shares without directory leasing, the Windows client can
 cache directory listings and file metadata for about 10 s, so keep the window
 above that.
 
+### Deformable organ propagation (prototype)
+
+With `DEFORMABLE_ORGAN_PROPAGATION=true`, Bladder, Bowel, Sigma and Rectum are
+propagated from the base plan with an elastix B-spline registration that
+refines the accepted rigid registration; all other structures stay rigid. The
+organs are converted to signed distance maps, resampled onto each daily slice,
+and re-contoured, so the new contours lie on the daily slice planes. The
+propagation stops with an error, and leaves the daily RTSTRUCT unchanged, if
+elastix fails, the deformation folds (Jacobian determinant <= 0), or an organ
+produces no contours. Propagated ROIs are marked `ROIGenerationAlgorithm`
+`AUTOMATIC`, and the log reports the deformation range and each organ's
+volume change. The default is off.
+
+elastix runs in a separate worker process started through the normal entry
+point (`--elastix-worker`), because loading its ITK wrappers takes tens of
+seconds and would otherwise freeze the GUI. The registration parameters,
+including the bending-energy weight, are in
+`src/artemis_preprocessing/registration/deformable.py` and still need tuning
+on retrospective cases.
+
 ## Run
 
 ```bash
